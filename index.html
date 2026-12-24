@@ -1,0 +1,178 @@
+<!doctype html><meta charset="utf-8"><link rel="manifest" href="/manifest.json"><script src="/config.js"></script><script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script><script src="/adapter.js"></script>
+<title>Planner</title>
+<meta name="claude:search" content="A planner for to-dos, tasks and ideas. Each item can have steps, costs, a budget and start and due dates, with a timeline view. Works on phone and desktop.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#e9eef4;--card:#fff;--ink:#14213d;--mute:#5a6783;--line:#c9d3e0;--acc:#1f5eff;--bad:#c2255c;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#101828;--card:#1a2438;--ink:#e8edf7;--mute:#9eabc6;--line:#33415e;--acc:#7da2ff;--bad:#ff7aa8;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#101828;--card:#1a2438;--ink:#e8edf7;--mute:#9eabc6;--line:#33415e;--acc:#7da2ff;--bad:#ff7aa8;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 'Bricolage Grotesque',system-ui,sans-serif}
+main{max-width:760px;margin:auto;padding:20px 14px 40px}h1{margin:0;font-size:2rem}
+p{margin:4px 0;color:var(--mute)}button,input,select,textarea{font:inherit;color:inherit;border:1px solid var(--line);border-radius:8px;background:var(--card);padding:9px 12px}
+button{cursor:pointer}button[aria-pressed=true],.main{background:var(--ink);color:var(--bg);border-color:var(--ink)}button:disabled{opacity:.5}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:12px 0}
+.item{background:var(--card);border-radius:10px;padding:12px;margin:8px 0;display:flex;gap:10px}
+.item>div{flex:1;min-width:0;cursor:pointer;overflow-wrap:anywhere}.item input{width:22px;height:22px}
+.done b{text-decoration:line-through}small{color:var(--mute);display:block}.bad{color:var(--bad)}
+.bar{height:8px;background:var(--line);border-radius:4px;position:relative;margin:6px 0;overflow:hidden}.bar i{position:absolute;top:0;bottom:0;background:var(--acc)}.bar u{position:absolute;top:0;bottom:0;width:2px;background:var(--bad)}
+dialog{width:min(560px,96vw);max-height:92vh;border:0;border-radius:14px;background:var(--bg);color:var(--ink);padding:16px}
+label{display:block;font-size:.85rem;color:var(--mute);margin-top:8px}label>*{display:block;width:100%;color:var(--ink);font-size:1rem}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.step{display:grid;grid-template-columns:auto 1fr 90px auto;gap:6px;margin:6px 0;align-items:center}.step input{min-width:0}
+</style>
+<main>
+<h1>Planner</h1>
+<p id="status">Loading items…</p>
+<div class="row"><button id="who">Set your name</button><button id="move" hidden>Move my earlier items to the shared list</button></div>
+<div class="row" id="tabs"></div>
+<div class="row"><button class="main" id="add" disabled>Add item</button><p id="total"></p></div>
+<section id="saved" hidden>
+<label>Link or message copied from WhatsApp<textarea id="stext" rows="3" maxlength="3000"></textarea></label>
+<label>Name (optional)<input id="sname" maxlength="120"></label>
+<label id="filelab" hidden>Image or document (PDF, text, CSV)<input id="sfile" type="file" accept="image/*,.pdf,.txt,.csv,.md"></label>
+<div class="row"><button class="main" id="ssave" disabled>Save to shared</button><button id="fav" aria-pressed="false">Favourites only</button></div>
+<p id="smsg" role="alert"></p><div class="row" id="cats"></div><p>To paste a copied image, click in the box above and paste (Ctrl+V on Windows).</p><div id="slist"></div></section>
+<div id="list"></div>
+</main>
+<dialog id="namedlg"><label>Your name, shown on items you add<input id="name" maxlength="30"></label><div class="row"><button class="main" id="namesave">Save name</button></div></dialog>
+<dialog id="view"><img id="vimg" alt="" style="max-width:100%"><div class="row"><button class="main" id="vsave">Download</button><button id="vclose">Close</button></div><p id="vmsg" role="alert"></p></dialog>
+<dialog id="dlg">
+<label>Title<input id="title" maxlength="120"></label>
+<div class="two"><label>Type<select id="type"><option value="todo">To-do</option><option value="task">Task</option><option value="idea">Idea</option></select></label>
+<label>Budget (₹)<input id="budget" type="number" min="0"></label>
+<label>Start date<input id="start" type="date"></label><label>Due date<input id="due" type="date"></label></div>
+<label>Notes<textarea id="notes" rows="3" maxlength="3000"></textarea></label>
+<p>Steps, with the cost of each in ₹</p><div id="steps"></div><button id="addstep">Add step</button>
+<p id="msg" class="bad" role="alert"></p>
+<div class="row"><button class="main" id="save">Save</button><button id="cancel">Cancel</button><button id="del" class="bad">Delete</button></div>
+</dialog>
+<script>
+const $=id=>document.getElementById(id),el=(t,p={},...c)=>{const e=Object.assign(document.createElement(t),p);e.append(...c);return e};
+let items=[],view='all',cur=null,col=null,ready=false;
+const money=n=>'₹'+(+n||0).toLocaleString('en-IN'),day=s=>Date.parse(s)/864e5;
+const now=new Date(),today=day(new Date(now-now.getTimezoneOffset()*6e4).toISOString().slice(0,10));
+const sum=(i,done)=>(i.steps||[]).reduce((a,s)=>a+((!done||s.done)?+s.cost||0:0),0);
+const views={all:'All',todo:'To-dos',task:'Tasks',idea:'Ideas',time:'Timeline',saved:'Saved'};
+function render(){
+ $('tabs').replaceChildren(...Object.entries(views).map(([k,v])=>{const b=el('button',{textContent:v,onclick:()=>{view=k;render()}});b.setAttribute('aria-pressed',k===view);return b}));
+ const sv=view==='saved';$('saved').hidden=!sv;$('list').hidden=$('add').hidden=$('total').hidden=sv;
+ if(sv){renderSaved();return}
+ let l=items.filter(i=>view==='all'||view==='time'||i.type===view);
+ if(view==='time')l=l.filter(i=>i.start||i.due);
+ l.sort((a,b)=>(a.done-b.done)||(a.due||'9').localeCompare(b.due||'9'));
+ $('total').textContent=l.length?`Budget ${money(l.reduce((a,i)=>a+(+i.budget||0),0))}, spent ${money(l.reduce((a,i)=>a+sum(i,true),0))}`:'';
+ const ds=l.flatMap(i=>[i.start,i.due]).filter(Boolean).map(day),min=Math.min(today,...ds),span=Math.max(today,...ds)-min+1;
+ $('list').replaceChildren(...l.map(i=>{
+  const box=el('input',{type:'checkbox',checked:!!i.done,onchange:()=>put({...i,done:box.checked})});box.setAttribute('aria-label','Done: '+i.title);
+  const st=i.steps||[],late=!i.done&&i.due&&day(i.due)<today;
+  const body=el('div',{tabIndex:0,onclick:()=>open(i),onkeydown:e=>{if(e.key==='Enter')open(i)}},el('b',{textContent:i.title}),
+   el('small',{textContent:[(views[i.type]||'Item').replace(/s$/,''),i.by?'added by '+i.by:'',st.length?`${st.filter(s=>s.done).length} of ${st.length} steps`:'',i.start?'starts '+i.start:'',i.due?'due '+i.due:''].filter(Boolean).join(', ')}));
+  if(late)body.append(el('small',{className:'bad',textContent:'Overdue'}));
+  const plan=sum(i),b=+i.budget||0;
+  if(view==='time'){const s=day(i.start||i.due),e=day(i.due||i.start),bar=el('div',{className:'bar'},el('i'),el('u'));
+   bar.firstChild.style.cssText=`left:${(Math.min(s,e)-min)/span*100}%;width:${(Math.abs(e-s)+1)/span*100}%`;
+   bar.lastChild.style.left=(today-min)/span*100+'%';body.append(bar)}
+  else if(b||plan){const bar=el('div',{className:'bar'},el('i'));bar.firstChild.style.width=(b?Math.min(100,sum(i,true)/b*100):0)+'%';
+   body.append(el('small',{className:b&&plan>b?'bad':'',textContent:`Budget ${money(b)}, planned ${money(plan)}, spent ${money(sum(i,true))}${b&&plan>b?' (over budget)':''}`}),bar)}
+  return el('div',{className:'item'+(i.done?' done':'')},box,body)}));
+ if(!l.length&&ready)$('list').append(el('p',{textContent:view==='time'?'Give an item a start or due date to see it here.':'Nothing here yet. Select “Add item” to start.'}));
+}
+function stepRow(s={}){
+ const c=el('input',{type:'checkbox',checked:!!s.done}),t=el('input',{value:s.t||'',placeholder:'Step'}),n=el('input',{type:'number',min:0,value:s.cost||'',placeholder:'Cost'}),r=el('div',{className:'step'},c,t,n);
+ r.append(el('button',{textContent:'×',ariaLabel:'Remove step',onclick:()=>r.remove()}));$('steps').append(r);return t;
+}
+const F=['title','type','budget','start','due','notes'];
+function open(i){cur=i;F.forEach(k=>$(k).value=i?i[k]||'':k==='type'?(['todo','task','idea'].includes(view)?view:'todo'):'');
+ $('steps').replaceChildren();(i?.steps||[]).forEach(stepRow);$('msg').textContent='';$('del').hidden=!i;$('del').textContent='Delete';$('dlg').showModal()}
+const local=()=>{try{localStorage.setItem('planner',JSON.stringify(items));return true}catch(e){return false}};
+async function put(x,remove){
+ try{
+  if(col){const d=col.doc(x.id);await(remove?d.delete():d.set(x))}
+  items=items.filter(i=>i.id!==x.id);if(!remove)items.push(x);
+  if(!col&&!local())throw 0;
+  render();return true;
+ }catch(e){$('status').textContent=$('msg').textContent='That change was not saved. Check your connection and try again.';render();return false}
+}
+$('add').onclick=()=>open(null);$('cancel').onclick=()=>$('dlg').close();$('addstep').onclick=()=>stepRow().focus();
+$('save').onclick=async()=>{const x={id:cur?.id||Date.now().toString(36)+Math.random().toString(36).slice(2,6),done:!!cur?.done,by:cur?cur.by||'':me};F.forEach(k=>x[k]=$(k).value.trim());
+ if(!x.title){$('msg').textContent='Add a title first.';return}
+ x.steps=[...$('steps').children].map(r=>{const[c,t,n]=r.children;return{done:c.checked,t:t.value.trim(),cost:+n.value||0}}).filter(s=>s.t);
+ if(await put(x))$('dlg').close()};
+$('del').onclick=async()=>{if($('del').textContent==='Delete'){$('del').textContent='Select again to delete';return}if(await put(cur,true))$('dlg').close()};
+let me='';try{me=localStorage.getItem('planner-name')||''}catch(e){}
+const showName=()=>$('who').textContent=me?'You are '+me+' (change)':'Set your name';
+const askName=()=>{$('name').value=me;$('namedlg').showModal()};
+$('who').onclick=askName;
+$('namedlg').oncancel=e=>{if(!me)e.preventDefault()};
+$('namesave').onclick=()=>{const v=$('name').value.trim();if(!v)return;me=v;try{localStorage.setItem('planner-name',v)}catch(e){}showName();$('namedlg').close()};
+showName();if(!me)askName();
+let saved=[],scol=null,assets=null,favOnly=false,cat='All';
+function renderSaved(){
+ const kind=x=>x.file?(x.image?'Images':'Documents'):x.url?'Links':'Text';
+ const shown=saved.filter(x=>!favOnly||x.fav);
+ $('cats').replaceChildren(...['All','Documents','Images','Links','Text'].map(c=>{const b=el('button',{textContent:c+' ('+shown.filter(x=>c==='All'||kind(x)===c).length+')',onclick:()=>{cat=c;renderSaved()}});b.setAttribute('aria-pressed',c===cat);return b}));
+ const l=shown.filter(x=>cat==='All'||kind(x)===cat).sort((a,b)=>b.at-a.at);
+ $('slist').replaceChildren(...l.map(x=>{
+  const body=el('div',{},el('b',{textContent:x.name}),el('small',{textContent:'shared by '+(x.by||'someone')+', '+new Date(x.at).toLocaleDateString('en-IN')}));
+  const url=x.file?fileUrl(x.file):x.url;
+  if(x.text)body.append(el('small',{textContent:x.text}));
+  if(x.image&&x.file)body.append(el('img',{src:url,alt:x.name,style:'max-width:100%;max-height:220px'}));
+  if(x.file)body.append(el('button',{textContent:x.image?'View image':'Download file',onclick:()=>{if(x.image){opened=x;$('vimg').src=url;$('vimg').alt=x.name;$('vmsg').textContent='';$('view').showModal()}else download(x,$('smsg'))}}));
+  else if(url.startsWith('https://'))body.append(el('a',{href:url,target:'_blank',rel:'noopener noreferrer',textContent:'Open link',style:'color:var(--acc);display:block'}));
+  const star=el('button',{textContent:x.fav?'★':'☆',ariaLabel:'Favourite',onclick:()=>scol.doc(x.id).update({fav:!x.fav}).catch(fail)});
+  star.setAttribute('aria-pressed',!!x.fav);
+  const del=el('button',{textContent:'Delete',onclick:async()=>{if(del.textContent==='Delete'){del.textContent='Confirm';return}
+   try{await scol.doc(x.id).delete();if(x.file&&assets)await assets.delete(x.file).catch(()=>{})}catch(e){fail()}}});
+  return el('div',{className:'item'},body,el('span',{},star,' ',del))}));
+ if(!l.length)$('slist').append(el('p',{textContent:saved.length?'Nothing matches this filter.':'Nothing saved here yet.'}));
+}
+const fail=()=>$('smsg').textContent='That didn’t work. You may not have permission, or the connection dropped.';
+$('fav').onclick=()=>{favOnly=!favOnly;$('fav').setAttribute('aria-pressed',favOnly);renderSaved()};
+let pasted=null,opened=null,downloads=null;
+async function download(x,out){
+ try{
+  if(!downloads)throw 0;
+  const res=await fetch(fileUrl(x.file));if(!res.ok)throw 0;
+  const data=await res.blob(),ext={'image/png':'png','image/jpeg':'jpg','image/gif':'gif','image/webp':'webp','application/pdf':'pdf','text/plain':'txt','text/csv':'csv','text/markdown':'md'}[data.type.split(';')[0]];
+  let filename=(x.fn||x.name||'file').replace(/[\\/:*?"<>|]+/g,'-').slice(0,80);
+  if(ext&&!/\.[a-z0-9]{2,4}$/i.test(filename))filename+='.'+ext;
+  await downloads.save({filename,data});out.textContent='';
+ }catch(e){out.textContent='The file wasn’t downloaded. Try again, or open the planner in your browser.'}
+}
+$('vsave').onclick=()=>download(opened,$('vmsg'));$('vclose').onclick=()=>$('view').close();
+document.addEventListener('paste',e=>{
+ if(view!=='saved'||$('namedlg').open)return;
+ const f=[...(e.clipboardData?.files||[])].find(f=>f.type.startsWith('image/'));if(!f)return;
+ e.preventDefault();if(!assets){$('smsg').textContent='You don’t have permission to upload images.';return}
+ pasted=f;$('sfile').value='';$('smsg').textContent='Image pasted. Select “Save to shared” to keep it.';
+});
+$('sfile').onchange=()=>pasted=null;
+$('ssave').onclick=async()=>{
+ const text=$('stext').value.trim(),f=pasted||$('sfile').files[0],url=(text.match(/https:\/\/\S+/)||[''])[0];
+ if(!text&&!f){$('smsg').textContent='Paste a link or message, or choose a file.';return}
+ if(!me){askName();return}
+ $('ssave').disabled=true;$('smsg').textContent='Saving…';
+ try{
+  const x={id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),at:Date.now(),by:me,fav:false,url,text:text===url?'':text,name:$('sname').value.trim()||f?.name||url||text.slice(0,60)};
+  if(f){const a=await assets.upload(f);x.file=a.id;x.fn=f.name;x.image=f.type.startsWith('image/')}
+  await scol.doc(x.id).set(x);$('stext').value=$('sname').value=$('sfile').value='';pasted=null;$('smsg').textContent='Saved.';
+ }catch(e){if(e?.code==='unsupported_type')$('smsg').textContent=e.message;else fail()}
+ $('ssave').disabled=false};
+async function startSaved(db){
+ scol=db.collection('saved');$('ssave').disabled=false;
+ scol.onSnapshot(s=>{saved=s.docs.map(d=>({...d.data()}));if(view==='saved')renderSaved()},fail);
+ assets=await claude.use('assets');claude.use('downloads').then(d=>downloads=d);$('filelab').hidden=!assets;
+}
+function go(msg){ready=true;$('add').disabled=false;$('status').textContent=msg;render()}
+(async()=>{
+ render();
+ const slow=setTimeout(()=>$('status').textContent='Still loading. Check your connection.',10000);
+ const db=window.claude&&await claude.use('db'),user=db&&await claude.use('user'),id=user&&await user.id();
+ if(db&&id){col=db.collection('items');startSaved(db);
+  const mine=db.collection('data/users/'+id);
+  mine.get().then(s=>{$('move').hidden=!s.docs.length;$('move').onclick=async()=>{$('move').disabled=true;for(const d of s.docs){const x={...d.data(),by:me};if(await put(x))await mine.doc(x.id).delete();else{$('move').disabled=false;return}}$('move').hidden=true}}).catch(()=>{});
+  col.onSnapshot(s=>{clearTimeout(slow);items=s.docs.map(d=>({...d.data()}));go('Shared list: everyone with access sees these items.')},()=>{clearTimeout(slow);$('status').textContent='Couldn’t load your items. Reopen the page to try again.'})}
+ else{clearTimeout(slow);try{items=JSON.parse(localStorage.getItem('planner'))||[]}catch(e){}go('Saved on this device only.')}
+})();
+</script>
