@@ -26,17 +26,18 @@ label{display:block;font-size:.85rem;color:var(--mute);margin-top:8px}label>*{di
 <p id="status">Loading items…</p>
 <div class="row"><button id="who">Set your name</button><button id="move" hidden>Move my earlier items to the shared list</button></div>
 <div class="row" id="tabs"></div>
-<div class="row"><button class="main" id="add" disabled>Add item</button><p id="total"></p></div>
+<div class="row"><button class="main" id="add" disabled>Add item</button><button id="wa">Share on WhatsApp</button><p id="total"></p></div>
 <section id="saved" hidden>
 <label>Link or message copied from WhatsApp<textarea id="stext" rows="3" maxlength="3000"></textarea></label>
 <label>Name (optional)<input id="sname" maxlength="120"></label>
 <label id="filelab" hidden>Image or document (PDF, text, CSV)<input id="sfile" type="file" accept="image/*,.pdf,.txt,.csv,.md"></label>
 <div class="row"><button class="main" id="ssave" disabled>Save to shared</button><button id="fav" aria-pressed="false">Favourites only</button></div>
-<p id="smsg" role="alert"></p><div class="row" id="cats"></div><p>To paste a copied image, click in the box above and paste (Ctrl+V on Windows).</p><div id="slist"></div></section>
+<label>Take a photo<input id="cphoto" type="file" accept="image/*" capture="environment"></label><label>Record a video<input id="cvideo" type="file" accept="video/*" capture="environment"></label><label>Choose a video<input id="vfile" type="file" accept="video/*"></label><p id="smsg" role="alert"></p><div class="row" id="cats"></div><p>To paste a copied image, click in the box above and paste (Ctrl+V on Windows).</p><div id="slist"></div></section>
 <div id="list"></div>
 </main>
 <dialog id="namedlg"><label>Your name, shown on items you add<input id="name" maxlength="30"></label><div class="row"><button class="main" id="namesave">Save name</button></div></dialog>
 <dialog id="view"><img id="vimg" alt="" style="max-width:100%"><div class="row"><button class="main" id="vsave">Download</button><button id="vclose">Close</button></div><p id="vmsg" role="alert"></p></dialog>
+<dialog id="wadlg"><p>Choose what to send</p><div id="walist"></div><div class="row"><button class="main" id="wasend">Open WhatsApp</button><button id="waclose">Close</button></div></dialog>
 <dialog id="dlg">
 <label>Title<input id="title" maxlength="120"></label>
 <div class="two"><label>Type<select id="type"><option value="todo">To-do</option><option value="task">Task</option><option value="idea">Idea</option></select></label>
@@ -56,7 +57,7 @@ const sum=(i,done)=>(i.steps||[]).reduce((a,s)=>a+((!done||s.done)?+s.cost||0:0)
 const views={all:'All',todo:'To-dos',task:'Tasks',idea:'Ideas',time:'Timeline',saved:'Saved'};
 function render(){
  $('tabs').replaceChildren(...Object.entries(views).map(([k,v])=>{const b=el('button',{textContent:v,onclick:()=>{view=k;render()}});b.setAttribute('aria-pressed',k===view);return b}));
- const sv=view==='saved';$('saved').hidden=!sv;$('list').hidden=$('add').hidden=$('total').hidden=sv;
+ const sv=view==='saved';$('saved').hidden=!sv;$('list').hidden=$('add').hidden=$('wa').hidden=$('total').hidden=sv;
  if(sv){renderSaved();return}
  let l=items.filter(i=>view==='all'||view==='time'||i.type===view);
  if(view==='time')l=l.filter(i=>i.start||i.due);
@@ -109,15 +110,16 @@ $('namesave').onclick=()=>{const v=$('name').value.trim();if(!v)return;me=v;try{
 showName();if(!me)askName();
 let saved=[],scol=null,assets=null,favOnly=false,cat='All';
 function renderSaved(){
- const kind=x=>x.file?(x.image?'Images':'Documents'):x.url?'Links':'Text';
+ const kind=x=>x.file?(x.image?'Images':x.video?'Videos':'Documents'):x.url?'Links':'Text';
  const shown=saved.filter(x=>!favOnly||x.fav);
- $('cats').replaceChildren(...['All','Documents','Images','Links','Text'].map(c=>{const b=el('button',{textContent:c+' ('+shown.filter(x=>c==='All'||kind(x)===c).length+')',onclick:()=>{cat=c;renderSaved()}});b.setAttribute('aria-pressed',c===cat);return b}));
+ $('cats').replaceChildren(...['All','Documents','Images','Videos','Links','Text'].map(c=>{const b=el('button',{textContent:c+' ('+shown.filter(x=>c==='All'||kind(x)===c).length+')',onclick:()=>{cat=c;renderSaved()}});b.setAttribute('aria-pressed',c===cat);return b}));
  const l=shown.filter(x=>cat==='All'||kind(x)===cat).sort((a,b)=>b.at-a.at);
  $('slist').replaceChildren(...l.map(x=>{
   const body=el('div',{},el('b',{textContent:x.name}),el('small',{textContent:'shared by '+(x.by||'someone')+', '+new Date(x.at).toLocaleDateString('en-IN')}));
   const url=x.file?fileUrl(x.file):x.url;
   if(x.text)body.append(el('small',{textContent:x.text}));
   if(x.image&&x.file)body.append(el('img',{src:url,alt:x.name,style:'max-width:100%;max-height:220px'}));
+  if(x.video&&x.file)body.append(el('video',{src:url,controls:true,preload:'metadata',style:'max-width:100%;max-height:260px'}));
   if(x.file)body.append(el('button',{textContent:x.image?'View image':'Download file',onclick:()=>{if(x.image){opened=x;$('vimg').src=url;$('vimg').alt=x.name;$('vmsg').textContent='';$('view').showModal()}else download(x,$('smsg'))}}));
   else if(url.startsWith('https://'))body.append(el('a',{href:url,target:'_blank',rel:'noopener noreferrer',textContent:'Open link',style:'color:var(--acc);display:block'}));
   const star=el('button',{textContent:x.fav?'★':'☆',ariaLabel:'Favourite',onclick:()=>scol.doc(x.id).update({fav:!x.fav}).catch(fail)});
@@ -148,14 +150,22 @@ document.addEventListener('paste',e=>{
  pasted=f;$('sfile').value='';$('smsg').textContent='Image pasted. Select “Save to shared” to keep it.';
 });
 $('sfile').onchange=()=>pasted=null;
+for(const id of ['cphoto','cvideo','vfile'])$(id).onchange=e=>{const f=e.target.files[0];if(!f)return;pasted=f;$('sfile').value=e.target.value='';$('smsg').textContent=f.name+' is ready. Select “Save to shared”.'};
+$('wa').onclick=()=>{const l=items.filter(i=>view==='all'||view==='time'||i.type===view);
+ $('walist').replaceChildren(...(l.length?l.map(i=>el('div',{className:'row'},el('input',{type:'checkbox',value:i.id,id:'w'+i.id}),el('label',{htmlFor:'w'+i.id,textContent:i.title}))):[el('p',{textContent:'Nothing to share in this tab.'})]));$('wadlg').showModal()};
+$('waclose').onclick=()=>$('wadlg').close();
+$('wasend').onclick=()=>{const ids=[...$('walist').querySelectorAll('input:checked')].map(c=>c.value);if(!ids.length)return;
+ const text=items.filter(i=>ids.includes(i.id)).map(i=>[(i.done?'✅ ':'▫️ ')+i.title,i.due?'Due: '+i.due:'',+i.budget?'Budget: '+money(i.budget):'',...(i.steps||[]).map(s=>'  '+(s.done?'✓ ':'- ')+s.t)].filter(Boolean).join('\n')).join('\n\n');
+ window.open('https://wa.me/?text='+encodeURIComponent(text),'_blank','noopener')};
 $('ssave').onclick=async()=>{
  const text=$('stext').value.trim(),f=pasted||$('sfile').files[0],url=(text.match(/https:\/\/\S+/)||[''])[0];
  if(!text&&!f){$('smsg').textContent='Paste a link or message, or choose a file.';return}
  if(!me){askName();return}
+ if(f&&f.size>50*1048576){$('smsg').textContent='That file is over 50 MB. Trim or compress it first.';return}
  $('ssave').disabled=true;$('smsg').textContent='Saving…';
  try{
   const x={id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),at:Date.now(),by:me,fav:false,url,text:text===url?'':text,name:$('sname').value.trim()||f?.name||url||text.slice(0,60)};
-  if(f){const a=await assets.upload(f);x.file=a.id;x.fn=f.name;x.image=f.type.startsWith('image/')}
+  if(f){const a=await assets.upload(f);x.file=a.id;x.fn=f.name;x.image=f.type.startsWith('image/');x.video=f.type.startsWith('video/')}
   await scol.doc(x.id).set(x);$('stext').value=$('sname').value=$('sfile').value='';pasted=null;$('smsg').textContent='Saved.';
  }catch(e){if(e?.code==='unsupported_type')$('smsg').textContent=e.message;else fail()}
  $('ssave').disabled=false};

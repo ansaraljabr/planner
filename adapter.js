@@ -41,7 +41,7 @@ async function takeShare(){
   view='saved';render();
   if(t)$('stext').value=await t.text();
   if(f){const b=await f.blob();pasted=new File([b],decodeURIComponent(f.headers.get('x-name')),{type:b.type})}
-  $('smsg').textContent='Shared to Planner ('+(f?(pasted.type.startsWith('image/')?'Images':'Documents'):/https:\/\//.test($('stext').value)?'Links':'Text')+'). Select “Save to shared”.';
+  $('smsg').textContent='Shared to Planner ('+(f?(pasted.type.startsWith('image/')?'Images':pasted.type.startsWith('video/')?'Videos':'Documents'):/https:\/\//.test($('stext').value)?'Links':'Text')+'). Select “Save to shared”.';
   await c.delete('/shared-text');await c.delete('/shared-file');
 }
 window.claude={async use(n){await signIn();
